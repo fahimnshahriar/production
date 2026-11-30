@@ -39,14 +39,20 @@ form input,.c input[type=file],.c input[type=month]{font-size:17px;border-width:
 <button class="go" id="cs">Share PDF</button><button class="go" id="cd" style="background:none;color:var(--ac);border:1px solid var(--ac)">Download PDF</button><button class="go" id="cc" style="background:none;color:var(--er);border:1px solid var(--er)">Empty cart</button><div id="cm" style="margin-top:12px;font-weight:600"></div>
 <datalist id="dl-type"><option>S/J</option><option>S/J LYCRA</option><option>1X1 RIB</option><option>2X2 RIB</option><option>INTERLOCK</option><option>PIQUE</option><option>FLEECE</option><option>TERRY</option></datalist>
 <datalist id="dl-proc"><option>JUST BATCH</option><option>RE-DYE</option><option>RE-FINISH</option><option>RE-WASH</option><option>RE-PROCESS</option><option>ADD-ON</option></datalist></div>
-<div id="imp" class="hide"><div class="c"><div class="ld">Import production Excel</div><div class="v" style="margin:6px 0 10px">Choose the production file. Rows already in the database are recognised, so you can upload the same running file again and again.</div>
+<div id="imp" class="hide"><div class="c"><div class="ld">Auto-sync a linked file</div>
+<div class="v" style="margin:6px 0">Link the production Excel file once. While this page stays open, new and changed rows are added to the database automatically (checked every 30 seconds). Works on a computer in Chrome or Edge.</div>
+<div id="lkn" class="v hide" style="margin-bottom:6px"></div><select id="lks" class="hide"></select>
+<label class="opt hide" id="lkmo"><input type="checkbox" id="lku" checked>Also update changed rows</label>
+<div id="lkp" class="hide"><label>PIN</label><input id="pin3" type="password" inputmode="numeric"></div>
+<button class="go" id="lkb" type="button">Link Excel file</button><button class="go hide" id="lkc" type="button">Sync now</button><button class="go hide" id="lkx" type="button" style="background:none;color:var(--er);border:1px solid var(--er)">Stop and unlink</button>
+<div id="lkm" style="margin-top:10px;font-weight:600"></div></div><div class="c"><div class="ld">Import production Excel</div><div class="v" style="margin:6px 0 10px">Choose the production file. Rows already in the database are recognised, so you can upload the same running file again and again.</div>
 <input type="file" id="fi" accept=".xlsx,.xlsm,.xls,.csv"><select id="fs" class="hide"></select><div id="ip" class="v" style="margin-top:10px"></div>
 <div id="imo" class="hide"><label class="opt"><input type="radio" name="md" value="add" checked>Add new rows only</label><label class="opt"><input type="radio" name="md" value="upd">Add new rows and update changed rows</label></div>
 <div id="ipin" class="hide"><label>PIN</label><input id="pin2" type="password" inputmode="numeric"></div>
 <button class="go hide" id="ia" type="button">Import</button><div id="ims"></div></div></div></main>
 <script>
 var API="https://script.google.com/macros/s/AKfycbzg_DaClr2v9jS-JuBHiVpEIa21J8jgp7g3O9YF7wFgJ7mhyqQkSD--l-rY5kXveVMg1w/exec";
-(function(){var NAMES=['getConfig','getAllData','addRecord','backupSheet','importAdd','importUpdate','exportXlsx'];
+(function(){var NAMES=['getConfig','getAllData','addRecord','backupSheet','backupAuto','importAdd','importUpdate','exportXlsx'];
  function call(fn,args,ok,fail){
   fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({fn:fn,args:args})}).then(function(r){return r.json()}).then(function(j){
    if(j.ok){ok&&ok(j.result)}else{fail&&fail(new Error(j.error||'Error'))}}).catch(function(e){fail&&fail(new Error('No connection ('+e.message+')'))})}
@@ -120,7 +126,7 @@ function decode(t){var o=JSON.parse(t),n=o.n,cols=o.c.map(function(c){if(c.v)ret
  for(var i=0;i<n;i++){var r=new Array(cols.length);for(var c=0;c<cols.length;c++)r[c]=cols[c][i];rows[i]=r}return rows}
 function loadAll(force){$('out').textContent='';$('st').textContent='Loading database…';
  if(!S){try{var sv=localStorage.getItem('mnprod');if(sv){S=build(decode(sv));cfg={fields:F,needsPin:false};ready();$('st').textContent=S.rows.length.toLocaleString()+' rows (saved copy, updating…)'}}catch(e){}}
- google.script.run.withSuccessHandler(function(c){cfg=c;$('pinw').className=c.needsPin?'':'hide';$('ipin').className=c.needsPin?'':'hide';ready()}).withFailureHandler(function(e){if(S){cfg=cfg||{fields:F,needsPin:false};$('st').textContent=S.rows.length.toLocaleString()+' rows (offline copy)';search()}else fail(e)}).getConfig();
+ google.script.run.withSuccessHandler(function(c){cfg=c;$('pinw').className=c.needsPin?'':'hide';$('ipin').className=c.needsPin?'':'hide';$('lkp').className=c.needsPin?'':'hide';ready()}).withFailureHandler(function(e){if(S){cfg=cfg||{fields:F,needsPin:false};$('st').textContent=S.rows.length.toLocaleString()+' rows (offline copy)';search()}else fail(e)}).getConfig();
  if(force||!S||!S.fresh)google.script.run.withSuccessHandler(function(t){try{localStorage.setItem('mnprod',t)}catch(e){}S=build(decode(t));S.fresh=1;ready()}).withFailureHandler(function(e){if(!S)fail(e)}).getAllData(!!force)}
 function ready(){if(!cfg||!S)return;$('st').textContent=S.rows.length.toLocaleString()+' production rows loaded';search()}
 $('rf').onclick=function(){loadAll(true)};
@@ -163,8 +169,8 @@ function loadXlsx(cb){if(window.XLSX)return cb();var s=document.createElement('s
 function sig(r){return [r[0],r[1],r[5],r[9]].join('|').toLowerCase()}
 function sheetRows(ws){var ref=ws['!ref'];if(!ref)return [];var rg=XLSX.utils.decode_range(ref),a=[],last=Math.min(rg.e.c,rg.s.c+40);
  for(var R=rg.s.r;R<=rg.e.r;R++){var row=[];for(var C=rg.s.c;C<=last;C++){var c=ws[XLSX.utils.encode_cell({r:R,c:C})],v=c&&c.v!=null?c.v:null;
-  if(c&&c.t==='n'&&c.z&&XLSX.SSF.is_date(c.z))v={n:c.v};row.push(v)}a.push(row)}return a}
-function parseSheet(name){var a=sheetRows(wbk.Sheets[name]),hr=-1,bc=5;
+  if(c&&c.t==='n'&&c.z&&XLSX.SSF&&XLSX.SSF.is_date&&XLSX.SSF.is_date(c.z))v={n:c.v};row.push(v)}a.push(row)}return a}
+function parseSheet(name,book){var a=sheetRows((book||wbk).Sheets[name]),hr=-1,bc=5;
  for(var i=0;i<Math.min(a.length,30)&&hr<0;i++)for(var j=0;j<a[i].length;j++){var t=String(a[i][j]).trim().toUpperCase();if(t==='BATCH NO'||t==='BATCH NO.'||t==='BATCH'){hr=i;bc=j;break}}
  if(hr<0)return {rows:[],ign:0,nohdr:true};var c0=Math.max(bc-5,0),rows=[],ign=0;
  for(var i=hr+1;i<a.length;i++){var r=a[i];if(!r)continue;var raw=[],any=false;for(var c=0;c<16;c++){var v=r[c0+c];if(v===undefined)v=null;if(v!==null&&v!=='')any=true;raw.push(v)}
@@ -179,7 +185,7 @@ function preview(name){$('ims').textContent='';parsed=parseSheet(name);
  $('ip').textContent=parsed.rows.length.toLocaleString()+' rows with a batch no found ('+parsed.ign+' without batch ignored). New: '+adds.length.toLocaleString()+' · Already in database: '+(same+ups.length+amb).toLocaleString()+' (changed: '+ups.length+(amb?', duplicates skipped: '+amb:'')+').';
  $('imo').className=parsed.rows.length?'':'hide';$('ia').className=parsed.rows.length?'go':'go hide';$('ia').textContent='Import';$('ia').setAttribute('data-c','')}
 $('fi').addEventListener('change',function(){var f=this.files[0];if(!f)return;$('ip').textContent='Loading Excel reader…';
- loadXlsx(function(){var rd=new FileReader();rd.onload=function(){try{wbk=XLSX.read(rd.result,{type:'array'})}catch(e){$('ip').textContent='Cannot read this file: '+e.message;return}
+ loadXlsx(function(){var rd=new FileReader();rd.onload=function(){try{wbk=XLSX.read(rd.result,{type:'array',cellNF:true})}catch(e){$('ip').textContent='Cannot read this file: '+e.message;return}
   var fs=$('fs');fs.textContent='';wbk.SheetNames.forEach(function(n){var o=document.createElement('option');o.value=n;o.textContent=n;fs.appendChild(o)});fs.className=wbk.SheetNames.length>1?'':'hide';preview(wbk.SheetNames[0])};rd.readAsArrayBuffer(f)})});
 $('fs').addEventListener('change',function(){preview(this.value)});
 $('ia').onclick=function(){if(!parsed||!parsed.adds)return;var upd=document.querySelector('input[name=md]:checked').value==='upd',adds=parsed.adds,ups=upd?parsed.ups:[],b=$('ia'),s=$('ims');
@@ -233,6 +239,41 @@ $('cd').onclick=function(){withPdf(function(b,n){dlBlob(b,n);cmsg('PDF downloade
 $('cs').onclick=function(){withPdf(function(b,n){var f=new File([b],n,{type:'application/pdf'});
  function fb(){dlBlob(b,n);cmsg('Sharing is not available here, so the PDF was downloaded. Share it from your Downloads or Files app.','bad')}
  if(navigator.canShare&&navigator.canShare({files:[f]}))navigator.share({files:[f],title:'Re-Process Task'}).then(function(){cmsg('Shared','good')}).catch(function(e){if(e&&e.name==='AbortError')cmsg('');else fb()});else fb()})};
+/* ---- auto-sync a linked local file (Chrome / Edge on a computer) ---- */
+var lk={h:null,mod:0,busy:false,timer:null,names:''};
+function idb(){return new Promise(function(ok,no){var r=indexedDB.open('mnprod',1);r.onupgradeneeded=function(){r.result.createObjectStore('kv')};r.onsuccess=function(){ok(r.result)};r.onerror=function(){no(r.error)}})}
+function idbGet(k){return idb().then(function(d){return new Promise(function(ok){var q=d.transaction('kv').objectStore('kv').get(k);q.onsuccess=function(){ok(q.result)};q.onerror=function(){ok(null)}})})}
+function idbSet(k,v){return idb().then(function(d){return new Promise(function(ok){var t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=ok;t.onerror=ok})})}
+function idbDel(k){return idb().then(function(d){return new Promise(function(ok){var t=d.transaction('kv','readwrite');t.objectStore('kv').delete(k);t.oncomplete=ok;t.onerror=ok})})}
+function lkMsg(t,c){var m=$('lkm');m.className=c||'';m.textContent=t}
+function tnow(){var d=new Date();return pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())}
+function lkStart(){$('lkb').className='go hide';$('lkc').className='go';$('lkx').className='go';$('lkn').className='v';$('lkn').textContent='Linked file: '+lk.h.name;$('lkmo').className='opt';
+ clearInterval(lk.timer);lk.mod=0;lk.timer=setInterval(function(){lkCheck(false)},30000);lkCheck(true)}
+async function lkCheck(force){if(lk.busy||!lk.h)return;lk.busy=true;
+ try{var f=await lk.h.getFile();if(!force&&f.lastModified===lk.mod){lkMsg('Checked '+tnow()+' - no changes','');lk.busy=false;return}
+  lkMsg('Reading '+lk.h.name+'…');var buf=await f.arrayBuffer();await lkSync(buf,f.lastModified)}
+ catch(e){lkMsg('Checked '+tnow()+' - problem: '+(e&&e.message||e)+' (will retry)','bad')}
+ lk.busy=false}
+function lkSync(buf,mod){return new Promise(function(done,fail){loadXlsx(function(){var book;try{book=XLSX.read(buf,{type:'array',cellNF:true})}catch(e){return fail(e)}
+ var names=book.SheetNames.filter(function(n){return !parseSheet(n,book).nohdr});if(!names.length)return fail(new Error('no sheet with a BATCH NO column'));
+ var sel=$('lks'),key=names.join('|');if(lk.names!==key){lk.names=key;sel.textContent='';names.forEach(function(n){var o=document.createElement('option');o.value=n;o.textContent='Sheet: '+n;sel.appendChild(o)});try{var sv=localStorage.getItem('mnsheet');if(names.indexOf(sv)>-1)sel.value=sv}catch(e){}}
+ var name=names.indexOf(sel.value)>-1?sel.value:names[0];sel.value=name;sel.className=names.length>1?'':'hide';try{localStorage.setItem('mnsheet',name)}catch(e){}
+ var p=parseSheet(name,book);
+ google.script.run.withSuccessHandler(function(t){S=build(decode(t));S.fresh=1;try{localStorage.setItem('mnprod',t)}catch(e){}
+  var map={};S.rows.forEach(function(r,i){var k=sig(r);(map[k]=map[k]||[]).push(i)});var adds=[],ups=[];
+  p.rows.forEach(function(r){var m=map[sig(r)];if(!m)adds.push(r);else if(m.length===1){var cur=S.rows[m[0]];for(var c=0;c<16;c++)if(r[c]!==''&&r[c]!==cur[c]){ups.push(r);break}}});
+  if(!$('lku').checked)ups=[];lk.mod=mod;
+  if(!adds.length&&!ups.length){lkMsg('Checked '+tnow()+' - read '+p.rows.length.toLocaleString()+' rows, nothing new','good');ready();return done()}
+  lkWrite(adds,ups,$('pin3').value,function(msg){lkMsg(tnow()+' - '+msg,'good');loadAll(true);done()},function(e){lk.mod=0;fail(e)})}).withFailureHandler(fail).getAllData(true)})})}
+function lkWrite(adds,ups,pin,ok,fail){var day=new Date().toDateString(),bk=null;try{bk=localStorage.getItem('mnbk')}catch(e){}
+ function step(i){if(i>=adds.length)return upd();lkMsg('Adding rows '+(i+1).toLocaleString()+'-'+Math.min(i+500,adds.length).toLocaleString()+' of '+adds.length.toLocaleString()+'…');google.script.run.withSuccessHandler(function(){step(i+500)}).withFailureHandler(fail).importAdd(adds.slice(i,i+500),pin)}
+ function upd(){if(!ups.length)return ok('added '+adds.length.toLocaleString()+' new rows');google.script.run.withSuccessHandler(function(r){ok('added '+adds.length.toLocaleString()+', updated '+r.updated)}).withFailureHandler(fail).importUpdate(ups,pin)}
+ if(bk===day)step(0);else{lkMsg('Making the daily backup…');google.script.run.withSuccessHandler(function(){try{localStorage.setItem('mnbk',day)}catch(e){}step(0)}).withFailureHandler(fail).backupAuto(pin)}}
+async function lkLink(){try{var hs=await window.showOpenFilePicker({types:[{description:'Excel files',accept:{'application/vnd.ms-excel.sheet.macroEnabled.12':['.xlsm'],'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':['.xlsx'],'application/vnd.ms-excel':['.xls']}}]});lk.h=hs[0];lk.names='';await idbSet('h',lk.h);lkStart()}catch(e){if(e.name!=='AbortError')lkMsg('Could not link: '+e.message,'bad')}}
+$('lkb').onclick=lkLink;$('lkc').onclick=function(){lkCheck(true)};$('lks').addEventListener('change',function(){lkCheck(true)});
+$('lkx').onclick=function(){clearInterval(lk.timer);lk.h=null;idbDel('h');$('lkb').textContent='Link Excel file';$('lkb').onclick=lkLink;$('lkb').className='go';$('lkc').className='go hide';$('lkx').className='go hide';$('lkn').className='v hide';$('lkmo').className='opt hide';$('lks').className='hide';lkMsg('Auto-sync stopped')};
+(async function(){if(!window.showOpenFilePicker){$('lkb').className='go hide';lkMsg('Auto-sync needs Chrome or Edge on a computer. Use the import below on this device.','');return}
+ try{var h=await idbGet('h');if(h){$('lkb').textContent='Resume auto-sync ('+h.name+')';$('lkb').onclick=async function(){try{if((await h.requestPermission({mode:'read'}))!=='granted'){lkMsg('Permission was not given','bad');return}lk.h=h;lk.names='';lkStart()}catch(e){lkMsg(e.message,'bad')}}}}catch(e){}})();
 var dip=null;window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();dip=e;$('inst').className='rf'});
 $('inst').onclick=function(){if(dip){dip.prompt();dip=null;$('inst').className='rf hide'}};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(function(){});
