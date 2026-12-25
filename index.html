@@ -232,6 +232,7 @@ function makePdf(){var J=window.jspdf.jsPDF,d=new J({orientation:'landscape',uni
  var x=X;CC.forEach(function(c,i){cell(x,y,cw[i],11,c,true,14);x+=cw[i]});y+=11;
  rows.forEach(function(r,ri){var hh=ri>=12?12:7;x=X;r.forEach(function(v,i){cell(x,y,cw[i],hh,String(v),i===7,13);x+=cw[i]});y+=hh});
  var fr=[52,50,34,55],sx=X;SIGN.forEach(function(t,i){var w=W*fr[i]/191;d.setFont('helvetica','normal');d.setFontSize(12);d.text(t,sx+w/2,y+14,{align:'center'});sx+=w});return d}
+
 function pdfName(){return 'Re-Process_Task_'+fdt(RDATE)+'.pdf'}
 function dlBlob(b,n){var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;document.body.appendChild(a);a.click();a.remove()}
 function withPdf(cb){if(!cart.length)return;cmsg('Preparing PDF…');loadPdf(function(){var b,n=pdfName();try{b=makePdf().output('blob')}catch(e){cmsg('PDF error: '+e.message,'bad');return}cb(b,n)})}
