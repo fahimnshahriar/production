@@ -6,12 +6,16 @@ import openpyxl, warnings
 warnings.filterwarnings("ignore")
 
 APP = 'MN Production Database'
+VERSION = 'v7'
 FIELDS = ['DATE','MACHINE','CAP','BUYER','ORDER','BATCH NO','COLOR','FABRICATION','QTY(KG)',
           'LOAD TIME','UNLOAD TIME','DURATION','RFT','CATEGORY','SHADE','REMARKS','SOURCE']
 NF = 16                      # columns that come from the production files (SOURCE is the 17th)
 MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
 DEFAULTS = {'watch_folders': [], 'recursive': False, 'scan_seconds': 60, 'port': 8765, 'lan_access': False,
-            'autostart': True, 'notifications': True, 'update_changed': True}
+            'autostart': True, 'notifications': True, 'update_changed': True,
+            'recipe_folders': [], 'recipe_recursive': True, 'recipe_scan_seconds': 120,
+            'role': 'both', 'cloud_pin': '', 'cloud_sync_seconds': 300,
+            'cloud_url': 'https://script.google.com/macros/s/AKfycbzg_DaClr2v9jS-JuBHiVpEIa21J8jgp7g3O9YF7wFgJ7mhyqQkSD--l-rY5kXveVMg1w/exec', 'cloud_key': ''}
 
 def base_dir():  return getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
 def data_dir():
@@ -268,6 +272,9 @@ class Api:
     def __init__(self, db, cfg): self.db, self.cfg = db, cfg
     def getConfig(self): return {'fields': FIELDS, 'needsPin': False, 'total': self.db.count(), 'lastEntry': self.db.last_date()}
     def getAllData(self, force=False): return encode(self.db.all_rows())
+    def getRecipes(self):
+        import recipes
+        return recipes.get_recipes(self.db)
     def addRecord(self, rec, pin='', force=False):
         b = str(rec.get('BATCH NO', '')).strip()
         if not b: return {'ok': False, 'msg': 'BATCH NO is required'}
@@ -304,25 +311,115 @@ class Api:
         ws.freeze_panes = 'A2'; bio = io.BytesIO(); wb.save(bio)
         return {'name': 'PRODUCTION_%s_%s.xlsx' % (month or 'ALL', datetime.date.today().isoformat()), 'b64': base64.b64encode(bio.getvalue()).decode(), 'rows': len(data)}
 
-def make_server(db, cfg, scanner=None):
-    api = Api(db, cfg); ui = os.path.join(base_dir(), 'ui', 'index.html')
+def find_ui():
+    """The page file. The folder build keeps it as ui/index.html; the flat build packs it as ui/ui_index.html - accept both."""
+    b = base_dir()
+    for p in (os.path.join(b, 'ui', 'index.html'), os.path.join(b, 'ui', 'ui_index.html'), os.path.join(b, 'ui_index.html'), os.path.join(b, 'index.html')):
+        if os.path.exists(p): return p
+    return None
+
+def make_server(db, cfg, scanner=None, rscanner=None):
+    api = Api(db, cfg)
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a): pass
         def _send(self, code, body, ctype):
             self.send_response(code); self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(body))); self.send_header('Cache-Control', 'no-store'); self.end_headers(); self.wfile.write(body)
         def do_GET(self):
+            try: self._get()
+            except Exception as e:
+                log.info('GET %s failed: %s', self.path, e)
+                try: self._send(500, ('Error: %s' % e).encode('utf-8', 'ignore'), 'text/plain')
+                except Exception: pass
+        def _get(self):
             p = self.path.split('?')[0]
-            if p in ('/', '/index.html'): self._send(200, open(ui, 'rb').read(), 'text/html; charset=utf-8')
-            elif p == '/status': self._send(200, json.dumps(scanner.status if scanner else {}).encode(), 'application/json')
+            if p in ('/', '/index.html'):
+                ui = find_ui()
+                if not ui:
+                    log.info('page file not found under %s', base_dir()); return self._send(500, b'The page file is missing from the program (see log.txt).', 'text/plain')
+                self._send(200, open(ui, 'rb').read(), 'text/html; charset=utf-8')
+            elif p == '/status':
+                s = dict(scanner.status) if scanner else {}
+                if rscanner: s['recipes'] = rscanner.status
+                self._send(200, json.dumps(s).encode(), 'application/json')
+            elif p.startswith('/recipe/') and p.endswith('.jpg'):
+                try:
+                    import recipes
+                    b = open(recipes.image_path(int(p[8:-4])), 'rb').read()
+                    self.send_response(200); self.send_header('Content-Type', 'image/jpeg'); self.send_header('Content-Length', str(len(b)))
+                    self.send_header('Cache-Control', 'public, max-age=86400'); self.end_headers(); self.wfile.write(b)
+                except (ValueError, OSError): self._send(404, b'no image', 'text/plain')
             else: self._send(404, b'not found', 'text/plain')
         def do_POST(self):
             if self.path != '/api': return self._send(404, b'not found', 'text/plain')
             try:
                 q = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0) or 0)) or b'{}')
-                if q.get('fn') not in ('getConfig', 'getAllData', 'addRecord', 'backupSheet', 'backupAuto', 'importAdd', 'importUpdate', 'exportXlsx'): raise ValueError('Unknown function')
+                if q.get('fn') not in ('getConfig', 'getAllData', 'addRecord', 'backupSheet', 'backupAuto', 'importAdd', 'importUpdate', 'exportXlsx', 'getRecipes'): raise ValueError('Unknown function')
                 out = {'ok': True, 'result': getattr(api, q['fn'])(*q.get('args', []))}
             except Exception as e:
                 log.info('api error: %s', e); out = {'ok': False, 'error': str(e)}
             self._send(200, json.dumps(out).encode(), 'application/json')
     host = '0.0.0.0' if cfg['lan_access'] else '127.0.0.1'
     return ThreadingHTTPServer((host, int(cfg['port'])), H)
+
+
+# ---------------------------------------------------------------- cloud: send this PC's production rows to the Google Sheet the phones read
+def cloud_post(cfg, fn, args, timeout=180):
+    import urllib.request
+    req = urllib.request.Request(cfg['cloud_url'], data=json.dumps({'fn': fn, 'args': args}).encode('utf-8'), headers={'Content-Type': 'text/plain;charset=utf-8'})
+    with urllib.request.urlopen(req, timeout=timeout) as r: j = json.loads(r.read().decode('utf-8'))
+    if not j.get('ok'): raise RuntimeError(j.get('error') or 'cloud error')
+    return j.get('result')
+
+def decode(text):
+    o = json.loads(text); n = o['n']; cols = []
+    for c in o['c']:
+        if 'v' in c: cols.append(c['v']); continue
+        d, x = c['d'], c['x']
+        if c.get('r'):
+            a = []
+            for i in range(0, len(x), 2): a += [d[x[i]]] * x[i + 1]
+        else: a = [d[k] for k in x]
+        cols.append(a)
+    return [[cols[j][i] for j in range(len(cols))] for i in range(n)]
+
+class CloudSync(threading.Thread):
+    """Compares this PC's production database with the Google Sheet and sends what is new or changed (same matching as the Import tab)."""
+    def __init__(self, db, cfg, on_change=None):
+        super().__init__(daemon=True); self.db, self.cfg, self.on_change = db, cfg, on_change
+        self.wake = threading.Event(); self.stop_flag = False; self.paused = False; self.dirty = True; self.last_full = 0
+        self.status = {'state': 'off', 'message': 'Production sync to the cloud is not set up', 'last': ''}
+    def _set(self, **kw):
+        self.status.update(kw)
+        if self.on_change:
+            try: self.on_change(self.status)
+            except Exception: pass
+    def trigger(self): self.dirty = True; self.wake.set()
+    def pause(self, p): self.paused = p; self._set(state='paused' if p else 'idle', message='Cloud sync paused' if p else 'Cloud sync resumed'); self.wake.set()
+    def _pass(self):
+        pin = self.cfg.get('cloud_pin', '')
+        cloud = decode(cloud_post(self.cfg, 'getAllData', [True])); cmap = {}
+        for r in cloud: cmap.setdefault(sig(r), []).append(r)
+        adds, ups = [], []
+        for r in self.db.all_rows():
+            m = cmap.get(sig(r))
+            if m is None: adds.append(r[:16])
+            elif len(m) == 1 and any(r[i] != '' and r[i] != m[0][i] for i in range(16)): ups.append(r[:16])
+        for i in range(0, len(adds), 500):
+            self._set(state='syncing', message='Cloud sync: sending new rows %d of %d' % (min(i + 500, len(adds)), len(adds)))
+            cloud_post(self.cfg, 'importAdd', [adds[i:i + 500], pin])
+        for i in range(0, len(ups), 1000): cloud_post(self.cfg, 'importUpdate', [ups[i:i + 1000], pin])
+        return len(adds), len(ups)
+    def run(self):
+        self.wake.wait(15); self.wake.clear()                              # let the first file scan finish
+        while not self.stop_flag:
+            delay = int(self.cfg.get('cloud_sync_seconds', 300))
+            if self.paused: pass
+            elif not self.cfg.get('cloud_url'): self._set(state='off', message='Production sync to the cloud is not set up')
+            elif self.dirty or time.time() - self.last_full > 3600:
+                try:
+                    a, u = self._pass(); self.dirty = False; self.last_full = time.time(); t = datetime.datetime.now().strftime('%H:%M:%S')
+                    self._set(state='idle', last=t, message='Cloud sync %s: %s' % (t, ('+%d new rows, %d updated' % (a, u)) if a or u else 'Google Sheet is up to date'))
+                    if a or u: log.info('cloud sync: +%d rows, %d updated', a, u)
+                except Exception as e:
+                    log.info('cloud sync problem: %s', e); self._set(state='error', message='Cloud sync problem: %s (retrying)' % str(e)[:70]); delay = 120
+            self.wake.wait(delay); self.wake.clear()
